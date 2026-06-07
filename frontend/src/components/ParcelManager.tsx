@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { Parcel, SoilType, WeatherData } from "../types";
+import { addParcel } from "../services/api";
+import type { Alert, Recommendation, User } from '../types.ts';
 
 interface Props {
   parcels: Parcel[];
@@ -123,35 +125,40 @@ export default function ParcelManager({
     setSelected((prev) => (prev?.id === id ? null : prev));
   };
 
-  const handleSubmit = () => {
-    const savedParcel: Parcel = {
-      id: editingId ?? uid(),
-      name: newParcel.name.trim(),
-      crop: newParcel.crop.trim(),
-      areaha: parseFloat(newParcel.area) || 0,
-      plantedDate:
-        newParcel.plantedDate || new Date().toISOString().split("T")[0],
-      expectedHarvest:
-        newParcel.expectedHarvest ||
-        new Date(Date.now() + 90 * 86400000).toISOString().split("T")[0],
-      soilParams: {
-        type: newParcel.soilType as SoilType,
-        ph: parseFloat(newParcel.ph) || 7,
-        humidity: parseInt(newParcel.humidity) || 0,
-        fertility: parseInt(newParcel.fertility) || 0,
-      },
-      irrigationSchedule: undefined,
-    };
-
-    setParcels((prev) =>
-      editingId
-        ? prev.map((parcel) => (parcel.id === editingId ? savedParcel : parcel))
-        : [...prev, savedParcel]
-    );
-
-    setSelected((prev) => (prev?.id === savedParcel.id ? savedParcel : prev));
-    handleClose();
+ // ✅ صح — كل شيء داخل const handleSubmit
+const handleSubmit = async () => {
+  const savedParcel: Parcel = {
+    id: editingId ?? uid(),
+    name: newParcel.name.trim(),
+    crop: newParcel.crop.trim(),
+    areaha: parseFloat(newParcel.area) || 0,
+    status: "growing",
+    plantedDate: newParcel.plantedDate || new Date().toISOString().split("T")[0],
+    expectedHarvest: newParcel.expectedHarvest || new Date(Date.now() + 90 * 86400000).toISOString().split("T")[0],
+    soilParams: {
+      type: (newParcel.soilType || "loamy") as SoilType,
+      ph: parseFloat(newParcel.ph) || 7,
+      humidity: parseInt(newParcel.humidity) || 0,
+      fertility: parseInt(newParcel.fertility) || 0,
+    },
+    irrigationSchedule: undefined,
   };
+
+  setParcels((prev) =>
+    editingId
+      ? prev.map((parcel) => (parcel.id === editingId ? savedParcel : parcel))
+      : [...prev, savedParcel]
+  );
+
+  try {
+    await addParcel(savedParcel);
+  } catch {
+    console.error("MongoDB offline — sauvegarde locale uniquement");
+  }
+
+  setSelected((prev) => (prev?.id === savedParcel.id ? savedParcel : prev));
+  handleClose();
+};
 
   const nameAlreadyExists = parcels.some(
     (p) =>

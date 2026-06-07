@@ -54,3 +54,7 @@ export async function fetchMongoHealth(): Promise<{
   const res = await axios.get(`${API_BASE_URL}/mongo/health`);
   return res.data;
 }
+
+export async function addParcel(parcel: Parcel): Promise<void> {
+  await axios.post(`${API_BASE_URL}/parcels`, parcel);
+}

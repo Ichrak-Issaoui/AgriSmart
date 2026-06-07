@@ -7,7 +7,6 @@ import { AuthProvider } from './contexts/AuthContext';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {/* تغليف التطبيق بالـ Provider ضروري لعمل useAuth() داخل App.tsx */}
     <AuthProvider>
       <App />
     </AuthProvider>

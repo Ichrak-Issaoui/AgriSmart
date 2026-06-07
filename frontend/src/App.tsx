@@ -386,6 +386,7 @@ function AdminUsersPage({ currentUserId }: { currentUserId: string }) {
 }
 
 export default function App() {
+  // 1. Tous les Hooks au sommet
   const {
     user,
     userRole,
@@ -401,27 +402,51 @@ export default function App() {
   const [history, setHistory] = useState<HistoryEntry[]>(MOCK_HISTORY);
   const [liveWeather, setLiveWeather] = useState<any>(null);
   const [weatherLoading, setWeatherLoading] = useState(true);
-
-  // ─── State مربوط بـ MongoDB (fallback على MOCK) ───────────────────────────
   const [parcels, setParcels] = useState<Parcel[]>(MOCK_PARCELS);
   const [alerts, setAlerts] = useState<Alert[]>(MOCK_ALERTS);
   const [recommendations, setRecommendations] = useState<Recommendation[]>(MOCK_RECOMMENDATIONS);
   const [dataLoading, setDataLoading] = useState(true);
 
-  // ─── جيب البيانات من Flask/Mongo ─────────────────────────────────────────
+  // 2. Définition des fonctions useCallback
+  const handleNavigate = useCallback(
+    (view: View) => {
+      if (!userRole) return;
+      const allowedViews = ROLE_ALLOWED_VIEWS[userRole] ?? ["dashboard"];
+      setCurrentView(allowedViews.includes(view) ? view : "dashboard");
+    },
+    [userRole]
+  );
+
+  const handleActionLogged = useCallback((entry: Omit<HistoryEntry, "id">) => {
+    setHistory((prev) => [{ ...entry, id: uid() }, ...prev]);
+  }, []);
+
+  const refreshAlerts = useCallback(async () => {
+    try {
+      const apiAlerts = await fetchAlerts();
+      if (apiAlerts.length) setAlerts(apiAlerts);
+    } catch {}
+  }, []);
+
+  const handleResolve = async (alertId: string) => {
+  try {
+    await axios.patch(`http://127.0.0.1:5001/alerts/${alertId}/resolve`);
+    // Rafraîchir la liste des alertes après la mise à jour
+    refreshAlerts(); 
+  } catch (error) {
+    console.error("Erreur lors de la résolution :", error);
+  }
+};
+
+  // 3. Effets
   useEffect(() => {
-    Promise.all([
-      fetchParcels(),
-      fetchAlerts(),
-      fetchRecommendations(),
-    ])
+    Promise.all([fetchParcels(), fetchAlerts(), fetchRecommendations()])
       .then(([apiParcels, apiAlerts, apiRecommendations]) => {
         setParcels(apiParcels.length ? apiParcels : MOCK_PARCELS);
         setAlerts(apiAlerts.length ? apiAlerts : MOCK_ALERTS);
         setRecommendations(apiRecommendations.length ? apiRecommendations : MOCK_RECOMMENDATIONS);
       })
       .catch(() => {
-        // Flask offline → نبقاو على MOCK
         setParcels(MOCK_PARCELS);
         setAlerts(MOCK_ALERTS);
         setRecommendations(MOCK_RECOMMENDATIONS);
@@ -429,7 +454,6 @@ export default function App() {
       .finally(() => setDataLoading(false));
   }, []);
 
-  // ─── Weather من Flask ─────────────────────────────────────────────────────
   useEffect(() => {
     axios
       .get("http://127.0.0.1:5001/weather")
@@ -446,19 +470,34 @@ export default function App() {
     }
   }, [userRole, currentView]);
 
-  const handleNavigate = useCallback(
-    (view: View) => {
-      if (!userRole) return;
-      const allowedViews = ROLE_ALLOWED_VIEWS[userRole] ?? ["dashboard"];
-      setCurrentView(allowedViews.includes(view) ? view : "dashboard");
-    },
-    [userRole]
-  );
+  // 4. Calculs de variables
+  const weather = liveWeather
+    ? {
+        temperature: liveWeather.temperature,
+        humidity: liveWeather.humidity,
+        rainfall: liveWeather.rainfall ?? MOCK_WEATHER.rainfall,
+        windSpeed: liveWeather.wind_speed,
+        description: liveWeather.description,
+        feelsLike: liveWeather.feels_like,
+        isLive: true,
+        forecast: MOCK_WEATHER.forecast,
+      }
+    : { ...MOCK_WEATHER, isLive: false };
+const getGroupedAlerts = (alerts: Alert[]) => {
+  const map = new Map();
+  alerts.forEach(alert => {
+    // Si l'alerte est déjà présente avec le même type et parcelle, on l'ignore (ou on augmente un compteur)
+    const key = `${alert.type}-${alert.parcelId}`;
+    if (!map.has(key)) {
+      map.set(key, alert);
+    }
+  });
+  return Array.from(map.values());
+};
+    const activeAlerts = alerts.filter(a => !a.resolved);
+  
 
-  const handleActionLogged = useCallback((entry: Omit<HistoryEntry, "id">) => {
-    setHistory((prev) => [{ ...entry, id: uid() }, ...prev]);
-  }, []);
-
+  // 5. Conditions de rendu
   if (!isAuthenticated) {
     return (
       <LoginPage
@@ -472,26 +511,13 @@ export default function App() {
 
   if (!userRole || !user) return null;
 
-  const weather = liveWeather
-    ? {
-        temperature: liveWeather.temperature,
-        humidity: liveWeather.humidity,
-        rainfall: liveWeather.rainfall ?? MOCK_WEATHER.rainfall,
-        windSpeed: liveWeather.wind_speed,
-        description: liveWeather.description,
-        feelsLike: liveWeather.feels_like,
-        isLive: true,
-        forecast: MOCK_WEATHER.forecast,
-      }
-    : { ...MOCK_WEATHER, isLive: false };
-
+  // 6. Rendu final (Un seul return)
   return (
     <div
       style={{
         display: "flex",
         minHeight: "100vh",
-        background:
-          "linear-gradient(135deg, #0a1f12 0%, #0f2d1a 50%, #0a1a0d 100%)",
+        background: "linear-gradient(135deg, #0a1f12 0%, #0f2d1a 50%, #0a1a0d 100%)",
         fontFamily: "'Segoe UI', system-ui, sans-serif",
         color: "#e2e8f0",
       }}
@@ -573,6 +599,7 @@ export default function App() {
             alerts={alerts}
             weather={weather}
             weatherLoading={weatherLoading}
+            onAlertCreated={refreshAlerts}
           />
         )}
 

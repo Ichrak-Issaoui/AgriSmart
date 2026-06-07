@@ -17,11 +17,10 @@ export type SoilType = "sandy" | "clay" | "loamy" | "silty" | "peaty";
 export interface SoilParams {
   humidity: number;
   fertility: number;
-  type: string;
+  type: SoilType;  // ← بدل string
   ph: number;
   nitrogen?: number;
 }
-
 export interface Parcel {
   id: string;
   name: string;

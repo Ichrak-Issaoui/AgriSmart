@@ -1,7 +1,3 @@
-// ============================================================
-// pages/LoginPage.tsx
-// Authentication page
-// ============================================================
 
 import { useState } from "react";
 import { UserRole } from "../types";

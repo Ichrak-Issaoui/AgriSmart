@@ -1,7 +1,3 @@
-// ============================================================
-// types/index.ts
-// Central type definitions for the AgriAgent application
-// ============================================================
 
 export type UserRole = "farmer" | "expert" | "admin";
 

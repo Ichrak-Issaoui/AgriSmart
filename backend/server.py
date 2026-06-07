@@ -219,27 +219,32 @@ def get_weather():
 @app.route("/predict", methods=["POST"])
 def predict():
     try:
-        data = request.json or {}
+        data = request.json
+        if not data:
+            return jsonify({"error": "données requises"}), 400
 
         crop = data.get("crop", "")
-        temperature = float(data.get("temperature", 0))
-        humidity = float(data.get("humidity", 0))
-        soil_moisture = float(data.get("soilMoisture", data.get("soil_moisture", 0)))
-        ph = float(data.get("ph", 7))
+        temperature = float(data.get("temperature", 28))
+        humidity = float(data.get("humidity", 50))
+        soil_moisture = float(data.get("soilMoisture", 45))
+        ph = float(data.get("ph", 6.5))
 
-        result = analyze_climate_soil_risk(
-            crop=crop,
-            temperature=temperature,
-            humidity=humidity,
-            soil_moisture=soil_moisture,
-            ph=ph,
-        )
-
+        result = analyze_climate_soil_risk(crop, temperature, humidity, soil_moisture, ph)
         return jsonify(result)
 
     except Exception as e:
+        print("ERREUR:", str(e))
         return jsonify({"error": str(e)}), 500
-
+@app.route("/alerts", methods=["POST"])
+def add_alert():
+    try:
+        data = request.json
+        if not data:
+            return jsonify({"error": "données requises"}), 400
+        db.alerts.insert_one(data)
+        return jsonify({"status": "created"}), 201
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 @app.route("/api/disease-image-analyze", methods=["POST"])
 def analyze_disease_image():
@@ -339,6 +344,27 @@ def get_alerts():
 
     return jsonify(alerts)
 
+@app.route('/alerts/<alert_id>/resolve', methods=['PATCH'])
+def resolve_alert(alert_id):
+    # Mise à jour dans MongoDB
+    result = db.alerts.update_one(
+        {"id": alert_id}, 
+        {"$set": {"resolved": True}}
+    )
+    if result.modified_count > 0:
+        return {"status": "success"}, 200
+    return {"status": "not_found"}, 404
+
+@app.route("/parcels", methods=["POST"])
+def add_parcel():
+    try:
+        data = request.json
+        if not data:
+            return jsonify({"error": "données requises"}), 400
+        db.parcels.insert_one(data)
+        return jsonify({"status": "created"}), 201
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 @app.route("/recommendations", methods=["GET"])
 def get_recommendations():

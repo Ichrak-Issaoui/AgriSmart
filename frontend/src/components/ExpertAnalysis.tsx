@@ -1,7 +1,3 @@
-// ============================================================
-// components/ExpertAnalysis.tsx
-// Advanced crop analysis for Expert role
-// ============================================================
 
 type ParcelLike = {
   id?: string;

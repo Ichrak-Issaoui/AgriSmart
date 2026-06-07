@@ -1,209 +1,158 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import axios from "axios";
 import { Parcel, Alert, WeatherData } from "../types";
 
 const DISEASE_RISKS = [
-  {
-    disease: "Mildiou (Phytophthora)",
-    crop: "Tomate",
-    riskLevel: 72,
-    conditions: "Humidité élevée + T° 18-22°C",
-    prevention: "Bouillie bordelaise, drainage amélioré",
-    color: "#f87171",
-  },
-  {
-    disease: "Oïdium",
-    crop: "Blé dur",
-    riskLevel: 45,
-    conditions: "Températures douces, faible hygrométrie",
-    prevention: "Soufre micronisé, variétés résistantes",
-    color: "#fb923c",
-  },
-  {
-    disease: "Cercosporiose",
-    crop: "Olivier",
-    riskLevel: 30,
-    conditions: "Pluies fréquentes en automne",
-    prevention: "Cuivre, taille d'aération",
-    color: "#facc15",
-  },
+  { disease: "Mildiou (Phytophthora)", crop: "Tomate", riskLevel: 72, conditions: "Humidité élevée + T° 18-22°C", prevention: "Bouillie bordelaise, drainage amélioré", color: "#f87171" },
+  { disease: "Oïdium", crop: "Blé dur", riskLevel: 45, conditions: "Températures douces, faible hygrométrie", prevention: "Soufre micronisé, variétés résistantes", color: "#fb923c" },
+  { disease: "Cercosporiose", crop: "Olivier", riskLevel: 30, conditions: "Pluies fréquentes en automne", prevention: "Cuivre, taille d'aération", color: "#facc15" },
 ];
+
+const API_BASE = "http://127.0.0.1:5001";
 
 interface Props {
   parcels: Parcel[];
   alerts: Alert[];
   weather: WeatherData & { isLive?: boolean; description?: string };
   weatherLoading: boolean;
+  onAlertCreated: () => Promise<void>;
 }
-
-interface ClimateRiskResult {
+type ClimateResult = {
   risk_level: number;
   risk_percent: number;
   risk_label: string;
-  severity: "info" | "warning" | "critical";
+  severity: string;
   alert_title: string;
   probable_issue: string;
+  factors: string[];
   message: string;
   recommendation: string;
-  factors: string[];
-}
+};
 
-interface ImageAnalysisResult {
+type ImageResult = {
   label: string;
-  status: "anomaly" | "healthy";
+  status: "healthy" | "anomaly";
   confidence: number;
   anomaly_probability: number;
-}
+  top_predictions: { label: string; confidence: number }[];
+};
 
-export default function DiseasePrevention({
-  parcels,
-  alerts,
-  weather,
-  weatherLoading,
-}: Props) {
-  const [climateRisk, setClimateRisk] = useState<ClimateRiskResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [treatedAlertIds, setTreatedAlertIds] = useState<string[]>([]);
-  const [report, setReport] = useState<string | null>(null);
+export default function DiseasePrevention({ parcels, alerts, weather, weatherLoading , onAlertCreated
+
+}: 
+Props) {
+  const [selectedParcelId, setSelectedParcelId] = useState<string>(parcels[0]?.id ?? "");
+  const [climateResult, setClimateResult] = useState<ClimateResult | null>(null);
+  const [climateLoading, setClimateLoading] = useState(false);
+
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [imageResult, setImageResult] = useState<ImageResult | null>(null);
   const [imageLoading, setImageLoading] = useState(false);
-  const [imageResult, setImageResult] = useState<ImageAnalysisResult | null>(null);
   const [imageError, setImageError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [treatedAlertIds, setTreatedAlertIds] = useState<string[]>([]);
+  const [report, setReport] = useState<string | null>(null);
 
   const isLive = weather.isLive;
+  const diseaseAlerts = alerts.filter((a) => a.type === "disease" && !a.resolved && !treatedAlertIds.includes(a.id));
 
-  const diseaseAlerts = alerts.filter(
-    (a) =>
-      a.type === "disease" &&
-      !a.resolved &&
-      !treatedAlertIds.includes(a.id)
-  );
+  const severityColor: Record<string, string> = { critical: "#f87171", warning: "#fb923c", info: "#60a5fa" };
 
   const handlePredict = async () => {
-    if (parcels.length === 0) {
-      alert("Aucune parcelle disponible pour l'analyse.");
-      return;
-    }
-
-    setLoading(true);
-
+    const parcel = parcels.find((p) => p.id === selectedParcelId);
+    if (!parcel) return;
+    setClimateLoading(true);
+    setClimateResult(null);
     try {
-      const parcel = parcels[0];
-
-      const response = await axios.post("http://127.0.0.1:5001/predict", {
+      const res = await axios.post(`${API_BASE}/predict`, {
         crop: parcel.crop,
         temperature: weather.temperature,
         humidity: weather.humidity,
         soilMoisture: parcel.soilParams.humidity,
         ph: parcel.soilParams.ph,
       });
-
-      setClimateRisk(response.data);
-    } catch (error) {
+      setClimateResult(res.data);
+ 
+      if (res.data.severity === "critical" || res.data.severity === "warning") {
+        const newAlert = {
+          id: Math.random().toString(36).slice(2, 9),
+          parcelId: selectedParcelId,
+          type: "disease",
+          severity: res.data.severity,
+          message: res.data.alert_title + " — " + res.data.probable_issue,
+          timestamp: new Date().toISOString(),
+          resolved: false,
+        };
+        try {
+          await axios.post(`${API_BASE}/alerts`, newAlert);
+          await onAlertCreated();
+        } catch {
+          console.error("MongoDB offline");
+        }
+      }
+    } catch {
       alert("Vérifiez que le serveur IA fonctionne.");
     }
-
-    setLoading(false);
+    setClimateLoading(false);
   };
-
-  const handleMarkAsTreated = (alertId: string) => {
-    setTreatedAlertIds((prev) => [...prev, alertId]);
-  };
-
-  const handleImageChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0] ?? null;
-
+ 
+  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
     setImageFile(file);
     setImageResult(null);
     setImageError(null);
-
-    if (!file) {
-      setImagePreview(null);
-      return;
-    }
-
     const reader = new FileReader();
-    reader.onload = () => {
-      setImagePreview(String(reader.result));
-    };
+    reader.onload = () => setImagePreview(reader.result as string);
     reader.readAsDataURL(file);
   };
-
+ 
   const handleImageAnalyze = async () => {
-    if (!imageFile) {
-      setImageError("Ajoutez une image de feuille ou de plante avant l'analyse.");
-      return;
-    }
-
+    if (!imageFile) return;
     setImageLoading(true);
     setImageError(null);
     setImageResult(null);
-
     try {
       const formData = new FormData();
       formData.append("image", imageFile);
-
-      const response = await axios.post(
-        "http://127.0.0.1:5001/api/disease-image-analyze",
-        formData,
-        {
-          headers: {
-            "Content-Type": "multipart/form-data",
-          },
-        }
-      );
-
-      setImageResult(response.data);
-    } catch (error) {
-      setImageError("Analyse impossible. Verifiez le serveur IA et le modele.");
+      const res = await axios.post(`${API_BASE}/api/disease-image-analyze`, formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      setImageResult(res.data);
+    } catch {
+      setImageError("Erreur lors de l'analyse. Vérifiez que le serveur Flask est actif.");
     }
-
     setImageLoading(false);
   };
-
+ 
   const handleGenerateReport = () => {
-    const highRisks = DISEASE_RISKS.filter((risk) => risk.riskLevel >= 50);
-    const criticalParcels = parcels.filter(
-      (parcel) => parcel.soilParams.humidity >= 60 || parcel.status === "alert"
-    );
-
-    setReport(
-      [
-        `Rapport phytosanitaire généré le ${new Date().toLocaleString("fr-FR")}.`,
-        `Alertes maladie actives: ${diseaseAlerts.length}.`,
-        `Cultures à surveiller: ${
-          criticalParcels.map((parcel) => parcel.name).join(", ") ||
-          "aucune priorité immédiate"
-        }.`,
-        `Risques principaux: ${highRisks
-          .map((risk) => `${risk.disease} (${risk.riskLevel}%)`)
-          .join(", ")}.`,
-        "Recommandation expert: renforcer la surveillance, vérifier les conditions météo et appliquer les mesures préventives adaptées.",
-      ].join("\n")
-    );
+    const highRisks = DISEASE_RISKS.filter((r) => r.riskLevel >= 50);
+    const criticalParcels = parcels.filter((p) => p.soilParams.humidity >= 60 || p.status === "alert");
+    setReport([
+      `Rapport phytosanitaire généré le ${new Date().toLocaleString("fr-FR")}.`,
+      `Alertes maladie actives: ${diseaseAlerts.length}.`,
+      `Cultures à surveiller: ${criticalParcels.map((p) => p.name).join(", ") || "aucune priorité immédiate"}.`,
+      `Risques principaux: ${highRisks.map((r) => `${r.disease} (${r.riskLevel}%)`).join(", ")}.`,
+      `Recommandation expert: renforcer la surveillance et appliquer les mesures préventives adaptées.`,
+    ].join("\n"));
   };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+      {/* Header */}
       <div>
-        <h2 style={{ color: "#fff", fontSize: 18, fontWeight: 700, margin: "0 0 4px" }}>
-          Prévention des Maladies
-        </h2>
-        <p style={{ color: "#64748b", fontSize: 13, margin: 0 }}>
-          Détection IA des conditions critiques · recommandations phytosanitaires
-        </p>
+        <h2 style={{ color: "#fff", fontSize: 18, fontWeight: 700, margin: "0 0 4px" }}>Prévention des Maladies</h2>
+        <p style={{ color: "#64748b", fontSize: 13, margin: 0 }}>Détection IA des conditions critiques · recommandations phytosanitaires</p>
       </div>
 
+      {/* Météo */}
       {weatherLoading ? (
-        <div style={{ background: "rgba(255,255,255,0.03)", borderRadius: 12, border: "1px dashed rgba(96,165,250,0.3)", padding: "12px 18px", color: "#475569", fontSize: 13 }}>
-          Chargement météo...
-        </div>
+        <div style={{ background: "rgba(255,255,255,0.03)", borderRadius: 12, border: "1px dashed rgba(96,165,250,0.3)", padding: "12px 18px", color: "#475569", fontSize: 13 }}>Chargement météo...</div>
       ) : isLive ? (
         <div style={{ background: "rgba(96,165,250,0.08)", borderRadius: 12, border: "1px solid rgba(96,165,250,0.3)", padding: "14px 18px" }}>
-          <div style={{ color: "#60a5fa", fontWeight: 600, fontSize: 13, marginBottom: 8 }}>
-            Météo Gafsa — Temps réel
-          </div>
+          <div style={{ color: "#60a5fa", fontWeight: 600, fontSize: 13, marginBottom: 8 }}>Météo Gafsa — Temps réel</div>
           <div style={{ display: "flex", gap: 24, color: "#cbd5e1", fontSize: 13, flexWrap: "wrap" }}>
             <span>Température: <strong>{weather.temperature}°C</strong></span>
             <span>Humidité: <strong>{weather.humidity}%</strong></span>
@@ -212,69 +161,42 @@ export default function DiseasePrevention({
           </div>
         </div>
       ) : (
-        <div style={{ background: "rgba(251,146,60,0.08)", borderRadius: 12, border: "1px solid rgba(251,146,60,0.3)", padding: "12px 18px", color: "#fb923c", fontSize: 13 }}>
-          Météo indisponible — données locales utilisées
-        </div>
+        <div style={{ background: "rgba(251,146,60,0.08)", borderRadius: 12, border: "1px solid rgba(251,146,60,0.3)", padding: "12px 18px", color: "#fb923c", fontSize: 13 }}>Météo indisponible — données locales utilisées</div>
       )}
 
+      {/* Alertes */}
       <div>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", marginBottom: 10 }}>
-          <h3 style={{ color: "#f87171", fontSize: 13, fontWeight: 600, margin: 0, textTransform: "uppercase", letterSpacing: 1 }}>
-            Alertes maladie actives ({diseaseAlerts.length})
-          </h3>
-          <button
-            type="button"
-            onClick={handleGenerateReport}
-            style={{ background: "rgba(96,165,250,0.14)", border: "1px solid rgba(96,165,250,0.35)", color: "#60a5fa", borderRadius: 8, padding: "8px 12px", fontWeight: 700, fontSize: 12, cursor: "pointer" }}
-          >
-            Générer rapport
-          </button>
+          <h3 style={{ color: "#f87171", fontSize: 13, fontWeight: 600, margin: 0, textTransform: "uppercase", letterSpacing: 1 }}>Alertes maladie actives ({diseaseAlerts.length})</h3>
+          <button type="button" onClick={handleGenerateReport} style={{ background: "rgba(96,165,250,0.14)", border: "1px solid rgba(96,165,250,0.35)", color: "#60a5fa", borderRadius: 8, padding: "8px 12px", fontWeight: 700, fontSize: 12, cursor: "pointer" }}>Générer rapport</button>
         </div>
-
         {diseaseAlerts.length === 0 ? (
-          <div style={{ background: "rgba(255,255,255,0.04)", borderRadius: 12, border: "1px solid rgba(255,255,255,0.07)", padding: "14px 16px", color: "#94a3b8", fontSize: 13 }}>
-            Aucune alerte maladie active.
-          </div>
-        ) : (
-          diseaseAlerts.map((a) => (
-            <div key={a.id} style={{ background: "rgba(248,113,113,0.08)", borderRadius: 12, border: "1px solid rgba(248,113,113,0.3)", padding: "14px 16px", marginBottom: 8, display: "grid", gridTemplateColumns: "1fr auto", gap: 12, alignItems: "center" }}>
-              <div>
-                <div style={{ color: "#f87171", fontWeight: 700, marginBottom: 4 }}>{a.message}</div>
-                <div style={{ color: "#64748b", fontSize: 11 }}>
-                  {new Date(a.timestamp).toLocaleString("fr-FR")}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleMarkAsTreated(a.id)}
-                style={{ background: "rgba(74,222,128,0.12)", border: "1px solid rgba(74,222,128,0.35)", color: "#4ade80", borderRadius: 8, padding: "8px 10px", fontWeight: 700, fontSize: 12, cursor: "pointer" }}
-              >
-                Marquer traité
-              </button>
+          <div style={{ background: "rgba(255,255,255,0.04)", borderRadius: 12, border: "1px solid rgba(255,255,255,0.07)", padding: "14px 16px", color: "#94a3b8", fontSize: 13 }}>Aucune alerte maladie active.</div>
+        ) : diseaseAlerts.map((a) => (
+          <div key={a.id} style={{ background: "rgba(248,113,113,0.08)", borderRadius: 12, border: "1px solid rgba(248,113,113,0.3)", padding: "14px 16px", marginBottom: 8, display: "grid", gridTemplateColumns: "1fr auto", gap: 12, alignItems: "center" }}>
+            <div>
+              <div style={{ color: "#f87171", fontWeight: 700, marginBottom: 4 }}>{a.message}</div>
+              <div style={{ color: "#64748b", fontSize: 11 }}>{new Date(a.timestamp).toLocaleString("fr-FR")}</div>
             </div>
-          ))
-        )}
+            <button type="button" onClick={() => setTreatedAlertIds((prev) => [...prev, a.id])} style={{ background: "rgba(74,222,128,0.12)", border: "1px solid rgba(74,222,128,0.35)", color: "#4ade80", borderRadius: 8, padding: "8px 10px", fontWeight: 700, fontSize: 12, cursor: "pointer" }}>Marquer traité</button>
+          </div>
+        ))}
       </div>
 
+      {/* Matrice risques */}
       <div>
-        <h3 style={{ color: "#94a3b8", fontSize: 12, fontWeight: 600, margin: "0 0 12px", textTransform: "uppercase", letterSpacing: 1 }}>
-          Matrice de risques — cultures en cours
-        </h3>
-
+        <h3 style={{ color: "#94a3b8", fontSize: 12, fontWeight: 600, margin: "0 0 12px", textTransform: "uppercase", letterSpacing: 1 }}>Matrice de risques — cultures en cours</h3>
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {DISEASE_RISKS.map((d) => (
             <div key={d.disease} style={{ background: "rgba(255,255,255,0.04)", borderRadius: 14, border: `1px solid ${d.color}33`, padding: "18px", display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "center" }}>
               <div>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
                   <span style={{ color: "#fff", fontWeight: 700, fontSize: 15 }}>{d.disease}</span>
-                  <span style={{ background: "rgba(255,255,255,0.08)", color: "#94a3b8", borderRadius: 6, padding: "2px 8px", fontSize: 11 }}>
-                    {d.crop}
-                  </span>
+                  <span style={{ background: "rgba(255,255,255,0.08)", color: "#94a3b8", borderRadius: 6, padding: "2px 8px", fontSize: 11 }}>{d.crop}</span>
                 </div>
                 <div style={{ color: "#64748b", fontSize: 12 }}>Conditions: {d.conditions}</div>
                 <div style={{ color: "#6ee7b7", fontSize: 12 }}>Prévention: {d.prevention}</div>
               </div>
-
               <div style={{ textAlign: "center", minWidth: 80 }}>
                 <div style={{ width: 72, height: 72, borderRadius: "50%", background: `conic-gradient(${d.color} ${d.riskLevel * 3.6}deg, rgba(255,255,255,0.07) 0deg)`, display: "flex", alignItems: "center", justifyContent: "center" }}>
                   <div style={{ width: 52, height: 52, borderRadius: "50%", background: "#0f2d1a", display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -287,147 +209,120 @@ export default function DiseasePrevention({
         </div>
       </div>
 
+      {/* Rapport */}
       {report && (
         <div style={{ background: "rgba(96,165,250,0.08)", borderRadius: 14, border: "1px solid rgba(96,165,250,0.3)", padding: "18px" }}>
-          <h3 style={{ color: "#60a5fa", fontSize: 15, fontWeight: 700, margin: "0 0 10px" }}>
-            Rapport phytosanitaire
-          </h3>
-          <pre style={{ whiteSpace: "pre-wrap", margin: 0, color: "#cbd5e1", fontSize: 13, lineHeight: 1.6, fontFamily: "'Segoe UI', system-ui, sans-serif" }}>
-            {report}
-          </pre>
+          <h3 style={{ color: "#60a5fa", fontSize: 15, fontWeight: 700, margin: "0 0 10px" }}>Rapport phytosanitaire</h3>
+          <pre style={{ whiteSpace: "pre-wrap", margin: 0, color: "#cbd5e1", fontSize: 13, lineHeight: 1.6, fontFamily: "'Segoe UI', system-ui, sans-serif" }}>{report}</pre>
         </div>
       )}
 
-      <div style={{ background: "rgba(167,139,250,0.05)", borderRadius: 14, border: "1px dashed rgba(167,139,250,0.3)", padding: "24px", textAlign: "center" }}>
-        <div style={{ fontSize: 36, marginBottom: 10 }}>🧠</div>
-        <div style={{ color: "#64748b", fontSize: 12, marginBottom: 14 }}>
-          {isLive
-            ? `Analyse avec météo réelle — ${weather.temperature}°C · ${weather.humidity}% humidité`
-            : "Météo non disponible — valeurs par défaut utilisées"}
+      {/* ── Analyse IA Climat ── */}
+      <div style={{ background: "rgba(167,139,250,0.05)", borderRadius: 14, border: "1px dashed rgba(167,139,250,0.3)", padding: "24px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
+          <span style={{ fontSize: 24 }}>🧠</span>
+          <h3 style={{ color: "#a78bfa", fontSize: 16, fontWeight: 700, margin: 0 }}>Analyse IA — Risque climatique & sol</h3>
+        </div>
+        <p style={{ color: "#64748b", fontSize: 13, margin: "0 0 16px" }}>Sélectionnez une parcelle pour analyser le risque phytosanitaire selon la météo et les paramètres du sol.</p>
+
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 16 }}>
+          <select value={selectedParcelId} onChange={(e) => { setSelectedParcelId(e.target.value); setClimateResult(null); }}
+            style={{ padding: "9px 12px", borderRadius: 8, background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.15)", color: "#e2e8f0", fontSize: 13, cursor: "pointer", outline: "none" }}>
+            {parcels.map((p) => (
+              <option key={p.id} value={p.id} style={{ background: "#0f2d1a" }}>{p.name} — {p.crop}</option>
+            ))}
+          </select>
+          <button type="button" onClick={handlePredict} disabled={climateLoading}
+            style={{ background: "#a78bfa", border: "none", padding: "10px 24px", borderRadius: 8, color: "white", fontWeight: "bold", cursor: climateLoading ? "not-allowed" : "pointer", opacity: climateLoading ? 0.7 : 1 }}>
+            {climateLoading ? "Calcul en cours..." : "Lancer l'analyse IA"}
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={handlePredict}
-          disabled={loading}
-          style={{ background: "#a78bfa", border: "none", padding: "10px 24px", borderRadius: 8, color: "white", fontWeight: "bold", cursor: loading ? "not-allowed" : "pointer", opacity: loading ? 0.7 : 1 }}
-        >
-          {loading ? "Calcul en cours..." : "Lancer l'analyse IA"}
-        </button>
-
-        {climateRisk && (
-          <div
-            style={{
-              marginTop: 15,
-              background:
-                climateRisk.severity === "critical"
-                  ? "rgba(248,113,113,0.1)"
-                  : climateRisk.severity === "warning"
-                  ? "rgba(251,146,60,0.1)"
-                  : "rgba(74,222,128,0.1)",
-              border:
-                climateRisk.severity === "critical"
-                  ? "1px solid rgba(248,113,113,0.35)"
-                  : climateRisk.severity === "warning"
-                  ? "1px solid rgba(251,146,60,0.35)"
-                  : "1px solid rgba(74,222,128,0.35)",
-              borderRadius: 10,
-              padding: "12px 14px",
-              color: "#e2e8f0",
-              textAlign: "left",
-              fontSize: 13,
-            }}
-          >
-            <strong
-              style={{
-                color:
-                  climateRisk.severity === "critical"
-                    ? "#f87171"
-                    : climateRisk.severity === "warning"
-                    ? "#fb923c"
-                    : "#4ade80",
-              }}
-            >
-              {climateRisk.alert_title} — {climateRisk.risk_percent}%
-            </strong>
-
-            <div style={{ marginTop: 6, color: "#cbd5e1" }}>
-              {climateRisk.message}
+        {climateResult && (
+          <div style={{ background: `${severityColor[climateResult.severity] ?? "#60a5fa"}11`, border: `1px solid ${severityColor[climateResult.severity] ?? "#60a5fa"}44`, borderRadius: 12, padding: "18px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+              <div style={{ width: 56, height: 56, borderRadius: "50%", background: `conic-gradient(${severityColor[climateResult.severity]} ${climateResult.risk_level * 360}deg, rgba(255,255,255,0.07) 0deg)`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <div style={{ width: 40, height: 40, borderRadius: "50%", background: "#0f2d1a", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <span style={{ color: severityColor[climateResult.severity], fontWeight: 800, fontSize: 12 }}>{climateResult.risk_percent}%</span>
+                </div>
+              </div>
+              <div>
+                <div style={{ color: severityColor[climateResult.severity], fontWeight: 800, fontSize: 16 }}>{climateResult.alert_title}</div>
+                <div style={{ color: "#64748b", fontSize: 12 }}>Risque {climateResult.risk_label} · {climateResult.probable_issue}</div>
+              </div>
             </div>
-
-            <div style={{ marginTop: 6, color: "#6ee7b7" }}>
-              Recommandation: {climateRisk.recommendation}
+            {climateResult.factors.length > 0 && (
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+                {climateResult.factors.map((f, i) => (
+                  <span key={i} style={{ background: "rgba(255,255,255,0.07)", color: "#94a3b8", borderRadius: 6, padding: "3px 8px", fontSize: 11 }}>{f}</span>
+                ))}
+              </div>
+            )}
+            <div style={{ color: "#cbd5e1", fontSize: 13, lineHeight: 1.6, background: "rgba(0,0,0,0.15)", borderRadius: 8, padding: "10px 14px" }}>
+              <strong style={{ color: "#94a3b8" }}>Recommandation:</strong> {climateResult.recommendation}
             </div>
           </div>
         )}
+      </div>
 
-        <div style={{ marginTop: 22, paddingTop: 20, borderTop: "1px solid rgba(167,139,250,0.2)", textAlign: "left" }}>
-          <h3 style={{ color: "#c4b5fd", fontSize: 15, fontWeight: 700, margin: "0 0 12px" }}>
-            Analyse d'image
-          </h3>
-
-          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 180px) minmax(0, 1fr)", gap: 16, alignItems: "stretch" }}>
-            <label style={{ minHeight: 150, borderRadius: 12, border: "1px dashed rgba(196,181,253,0.45)", background: "rgba(15,23,42,0.42)", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", cursor: "pointer" }}>
-              {imagePreview ? (
-                <img src={imagePreview} alt="Image de plante selectionnee" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-              ) : (
-                <span style={{ color: "#94a3b8", fontSize: 12, textAlign: "center", padding: 16 }}>
-                  Choisir une image
-                </span>
-              )}
-              <input type="file" accept="image/*" onChange={handleImageChange} style={{ display: "none" }} />
-            </label>
-
-            <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12 }}>
-              <div style={{ color: "#94a3b8", fontSize: 13, lineHeight: 1.5 }}>
-                Le modele analyse une image de plante en 224x224 et estime si une anomalie est visible.
-              </div>
-
-              <button
-                type="button"
-                onClick={handleImageAnalyze}
-                disabled={imageLoading}
-                style={{ alignSelf: "flex-start", background: "#22c55e", border: "none", padding: "10px 18px", borderRadius: 8, color: "#052e16", fontWeight: "bold", cursor: imageLoading ? "not-allowed" : "pointer", opacity: imageLoading ? 0.7 : 1 }}
-              >
-                {imageLoading ? "Analyse en cours..." : "Analyser l'image"}
-              </button>
-
-              {imageError && (
-                <div style={{ color: "#f87171", fontSize: 13 }}>
-                  {imageError}
-                </div>
-              )}
-
-              {imageResult && (
-                <div
-                  style={{
-                    background:
-                      imageResult.status === "anomaly"
-                        ? "rgba(248,113,113,0.1)"
-                        : "rgba(74,222,128,0.1)",
-                    border:
-                      imageResult.status === "anomaly"
-                        ? "1px solid rgba(248,113,113,0.35)"
-                        : "1px solid rgba(74,222,128,0.35)",
-                    borderRadius: 10,
-                    padding: "12px 14px",
-                    color: "#e2e8f0",
-                    fontSize: 13,
-                  }}
-                >
-                  <strong style={{ color: imageResult.status === "anomaly" ? "#f87171" : "#4ade80" }}>
-                    {imageResult.label}
-                  </strong>
-                 <div style={{ marginTop: 4, color: "#94a3b8" }}>
-                   Confiance: {(imageResult.confidence * 100).toFixed(1)}% ·
-                    Score diagnostic:{" "}
-                    {(imageResult.confidence * 100).toFixed(1)}%
-                 </div>
-                </div>
-              )}
-            </div>
-          </div>
+      {/* ── Analyse image plante ── */}
+      <div style={{ background: "rgba(74,222,128,0.04)", borderRadius: 14, border: "1px solid rgba(74,222,128,0.2)", padding: "24px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
+          <span style={{ fontSize: 24 }}>🌿</span>
+          <h3 style={{ color: "#4ade80", fontSize: 16, fontWeight: 700, margin: 0 }}>Analyse d'image — Détection de maladie</h3>
         </div>
+        <p style={{ color: "#64748b", fontSize: 13, margin: "0 0 18px" }}>Prenez une photo de la feuille ou de la plante. L'IA analyse l'image et détecte la présence d'une maladie.</p>
+
+        <div onClick={() => fileInputRef.current?.click()}
+          style={{ border: "2px dashed rgba(74,222,128,0.35)", borderRadius: 12, padding: "24px", textAlign: "center", cursor: "pointer", marginBottom: 16, background: "rgba(0,0,0,0.12)" }}>
+          {imagePreview ? (
+            <img src={imagePreview} alt="preview" style={{ maxHeight: 200, maxWidth: "100%", borderRadius: 8, objectFit: "contain" }} />
+          ) : (
+            <><div style={{ fontSize: 32, marginBottom: 8 }}>📷</div><div style={{ color: "#94a3b8", fontSize: 13 }}>Cliquez pour sélectionner une image (JPG, PNG)</div></>
+          )}
+        </div>
+
+        <input ref={fileInputRef} type="file" accept="image/jpeg,image/png,image/webp" style={{ display: "none" }} onChange={handleImageChange} />
+
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <button type="button" onClick={handleImageAnalyze} disabled={!imageFile || imageLoading}
+            style={{ background: imageFile ? "linear-gradient(135deg, #4ade80, #16a34a)" : "rgba(255,255,255,0.06)", border: "none", padding: "10px 20px", borderRadius: 8, color: imageFile ? "#000" : "#64748b", fontWeight: 700, fontSize: 13, cursor: imageFile && !imageLoading ? "pointer" : "not-allowed" }}>
+            {imageLoading ? "Analyse en cours..." : "Analyser l'image"}
+          </button>
+          {imagePreview && (
+            <button type="button" onClick={() => { setImageFile(null); setImagePreview(null); setImageResult(null); setImageError(null); if (fileInputRef.current) fileInputRef.current.value = ""; }}
+              style={{ background: "rgba(248,113,113,0.1)", border: "1px solid rgba(248,113,113,0.3)", padding: "10px 16px", borderRadius: 8, color: "#f87171", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
+              Effacer
+            </button>
+          )}
+        </div>
+
+        {imageError && (
+          <div style={{ marginTop: 14, background: "rgba(248,113,113,0.1)", border: "1px solid rgba(248,113,113,0.3)", borderRadius: 10, padding: "12px 14px", color: "#fca5a5", fontSize: 13 }}>{imageError}</div>
+        )}
+
+        {imageResult && (
+          <div style={{ marginTop: 18, background: imageResult.status === "healthy" ? "rgba(74,222,128,0.08)" : "rgba(248,113,113,0.08)", border: `1px solid ${imageResult.status === "healthy" ? "rgba(74,222,128,0.3)" : "rgba(248,113,113,0.3)"}`, borderRadius: 12, padding: "18px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+              <span style={{ fontSize: 32 }}>{imageResult.status === "healthy" ? "✅" : "🔴"}</span>
+              <div>
+                <div style={{ color: imageResult.status === "healthy" ? "#4ade80" : "#f87171", fontWeight: 800, fontSize: 16 }}>{imageResult.label}</div>
+                <div style={{ color: "#64748b", fontSize: 12 }}>Confiance: {(imageResult.confidence * 100).toFixed(1)}%</div>
+              </div>
+            </div>
+            {imageResult.top_predictions.length > 0 && (
+              <div>
+                <div style={{ color: "#94a3b8", fontSize: 12, marginBottom: 8, fontWeight: 600 }}>TOP 3 PRÉDICTIONS</div>
+                {imageResult.top_predictions.map((p, i) => (
+                  <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "6px 10px", background: "rgba(0,0,0,0.15)", borderRadius: 6, marginBottom: 4 }}>
+                    <span style={{ color: "#cbd5e1", fontSize: 12 }}>{p.label}</span>
+                    <span style={{ color: "#4ade80", fontSize: 12, fontWeight: 700 }}>{(p.confidence * 100).toFixed(1)}%</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

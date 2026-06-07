@@ -18,7 +18,6 @@ type Filter = (typeof FILTERS)[number];
 export default function HistoryTracker({ history = [], parcels }: Props) {
   const [filter, setFilter] = useState<Filter>("Tous");
 
-  // دالة تحويل البيانات للرسم البياني (موجودة الآن داخل المكون)
   const getChartData = () => {
     if (!Array.isArray(history)) return [];
     return history
@@ -125,7 +124,7 @@ export default function HistoryTracker({ history = [], parcels }: Props) {
         <h3 style={{ color: "#94a3b8", fontSize: 12, fontWeight: 600, margin: "0 0 14px", textTransform: "uppercase" }}>
           Journal des interventions ({filtered.length})
         </h3>
-        {/* ... (بقية الكود الخاص بالـ timeline كما هو) ... */}
+        
         {filtered.length === 0 ? (
           <div style={{ textAlign: "center", padding: "32px", color: "#475569", fontSize: 13, background: "rgba(255,255,255,0.02)", borderRadius: 12, border: "1px solid rgba(255,255,255,0.06)" }}>
             Aucune intervention enregistrée.
