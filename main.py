@@ -8,10 +8,7 @@ app = Flask(__name__)
 CORS(app)
 
 def ask_agricultural_agent(moisture, temp, humidity, location):
-    """
-    دالة التواصل مع Llama 3 عبر Ollama وتوليد استجابة بصيغة JSON منظمة
-    """
-    
+ 
     prompt = (
         f"The current soil moisture in {location} is {moisture}%, the temperature is {temp}°C, "
         f"and atmospheric humidity is {humidity}%. Decide if we should irrigate the olive trees or fertilize. "
@@ -67,9 +64,7 @@ def ask_agricultural_agent(moisture, temp, humidity, location):
 
 @app.route('/api/recommendation', methods=['POST'])
 def get_recommendation():
-    """
-    الرابط (Endpoint) المحدث الذي يستقبل البيانات الحية من الـ Dashboard عبر React
-    """
+   
     try:
         data = request.json
         if not data:
