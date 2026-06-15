@@ -125,7 +125,7 @@ export default function ParcelManager({
     setSelected((prev) => (prev?.id === id ? null : prev));
   };
 
- // ✅ صح — كل شيء داخل const handleSubmit
+
 const handleSubmit = async () => {
   const savedParcel: Parcel = {
     id: editingId ?? uid(),

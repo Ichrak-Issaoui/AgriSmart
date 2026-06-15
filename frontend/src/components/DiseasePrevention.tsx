@@ -1,6 +1,8 @@
 import { useState, useRef } from "react";
 import axios from "axios";
 import { Parcel, Alert, WeatherData } from "../types";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 
 const DISEASE_RISKS = [
   { disease: "Mildiou (Phytophthora)", crop: "Tomate", riskLevel: 72, conditions: "Humidité élevée + T° 18-22°C", prevention: "Bouillie bordelaise, drainage amélioré", color: "#f87171" },
@@ -127,17 +129,49 @@ Props) {
     setImageLoading(false);
   };
  
-  const handleGenerateReport = () => {
-    const highRisks = DISEASE_RISKS.filter((r) => r.riskLevel >= 50);
-    const criticalParcels = parcels.filter((p) => p.soilParams.humidity >= 60 || p.status === "alert");
-    setReport([
-      `Rapport phytosanitaire généré le ${new Date().toLocaleString("fr-FR")}.`,
-      `Alertes maladie actives: ${diseaseAlerts.length}.`,
-      `Cultures à surveiller: ${criticalParcels.map((p) => p.name).join(", ") || "aucune priorité immédiate"}.`,
-      `Risques principaux: ${highRisks.map((r) => `${r.disease} (${r.riskLevel}%)`).join(", ")}.`,
-      `Recommandation expert: renforcer la surveillance et appliquer les mesures préventives adaptées.`,
-    ].join("\n"));
-  };
+
+const handleGenerateReport = () => {
+  // 1. تعريف المتغيرات المطلوبة
+  const highRisks = DISEASE_RISKS.filter((r) => r.riskLevel >= 50);
+  const criticalParcels = parcels.filter((p) => p.soilParams.humidity >= 60 || p.status === "alert");
+
+  // 2. إنشاء مستند PDF
+  const doc = new jsPDF();
+
+  // 3. إضافة العنوان والبيانات الأساسية
+  doc.setFontSize(18);
+  doc.setTextColor(40);
+  doc.text("Rapport Phytosanitaire AgriSmart", 14, 20);
+  
+  doc.setFontSize(11);
+  doc.setTextColor(100);
+  doc.text(`Date: ${new Date().toLocaleString("fr-FR")}`, 14, 30);
+
+  // 4. إنشاء الجدول (باستخدام الدالة المستوردة autoTable)
+  autoTable(doc, {
+    startY: 40,
+    head: [['Information', 'Détails']],
+    body: [
+      ['Alertes maladie actives', diseaseAlerts.length.toString()],
+      ['Cultures à surveiller', criticalParcels.map((p) => p.name).join(", ") || "Aucune"],
+      ['Risques principaux', highRisks.map((r) => `${r.disease} (${r.riskLevel}%)`).join(", ")],
+    ],
+    // تحسين جمالي بسيط للجدول
+    headStyles: { fillColor: [74, 222, 128] }, // اللون الأخضر الخاص بك
+    alternateRowStyles: { fillColor: [240, 240, 240] },
+  });
+
+  // 5. إضافة ملاحظة الخبير في الأسفل
+  const finalY = (doc as any).lastAutoTable.finalY || 60; // الحصول على موضع نهاية الجدول
+  doc.setFontSize(12);
+  doc.setTextColor(0);
+  doc.text("Recommandation expert:", 14, finalY + 10);
+  doc.setFont("helvetica", "italic");
+  doc.text("Renforcer la surveillance et appliquer les mesures préventives adaptées.", 14, finalY + 18);
+
+  // 6. حفظ الملف
+  doc.save("Rapport_Phytosanitaire.pdf");
+};
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
@@ -310,10 +344,10 @@ Props) {
                 <div style={{ color: "#64748b", fontSize: 12 }}>Confiance: {(imageResult.confidence * 100).toFixed(1)}%</div>
               </div>
             </div>
-            {imageResult.top_predictions.length > 0 && (
+          {(imageResult.top_predictions ?? []).length > 0 && (
               <div>
                 <div style={{ color: "#94a3b8", fontSize: 12, marginBottom: 8, fontWeight: 600 }}>TOP 3 PRÉDICTIONS</div>
-                {imageResult.top_predictions.map((p, i) => (
+                {(imageResult.top_predictions ?? []).map((p, i) => (
                   <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "6px 10px", background: "rgba(0,0,0,0.15)", borderRadius: 6, marginBottom: 4 }}>
                     <span style={{ color: "#cbd5e1", fontSize: 12 }}>{p.label}</span>
                     <span style={{ color: "#4ade80", fontSize: 12, fontWeight: 700 }}>{(p.confidence * 100).toFixed(1)}%</span>
